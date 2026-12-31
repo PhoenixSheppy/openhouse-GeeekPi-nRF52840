@@ -84,16 +84,16 @@ msgstr "무시"
 msgid "Fix"
 msgstr "복구"
 
-#: apps/openhouse-overlay/driver_check.cpp:373
+#: apps/openhouse-overlay/driver_check.cpp:376
 #: apps/openhouse-overlay/ui.cpp:517
 msgid "A SteamVR update replaced the openhouse driver"
 msgstr "SteamVR 업데이트가 openhouse 드라이버를 덮어씌웠습니다"
 
-#: apps/openhouse-overlay/driver_check.cpp:374
+#: apps/openhouse-overlay/driver_check.cpp:377
 msgid "Dongle or device firmware needs an update"
 msgstr "동글 또는 기기 펌웨어 업데이트 필요"
 
-#: apps/openhouse-overlay/driver_check.cpp:375
+#: apps/openhouse-overlay/driver_check.cpp:378
 #: apps/openhouse-overlay/ui.cpp:547
 #, c-format
 msgid "openhouse %s is available"

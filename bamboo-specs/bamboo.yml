@@ -1,0 +1,37 @@
+---
+# Change project-key and key to match your Bamboo project. The agent needs the tools scripts/bamboo-build.sh checks for.
+version: 2
+plan:
+  project-key: OH
+  key: OH-OP
+  name: Openhouse-Build
+
+stages:
+  - Build:
+      jobs:
+        - Package
+
+Package:
+  tasks:
+    - checkout:
+        force-clean-build: false
+    - script:
+        interpreter: shell
+        scripts:
+          - |
+            #!/usr/bin/env bash
+            set -euo pipefail
+            scripts/bamboo-build.sh
+  final-tasks:
+    - test-parser:
+        type: junit
+        test-results: test-results.xml
+  artifacts:
+    - name: Linux package
+      location: dist
+      pattern: openhouse-linux-x64.tar.gz
+      required: true
+    - name: Windows package
+      location: dist
+      pattern: openhouse-windows-x64.zip
+      required: true

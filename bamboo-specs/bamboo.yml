@@ -1,9 +1,10 @@
 ---
-# Change project-key and key to match your Bamboo project. The agent needs the tools scripts/bamboo-build.sh checks for.
+# project-key and key make up the plan (OH-OP): key is only the part after the dash. The agent needs the tools
+# scripts/bamboo-build.sh checks for.
 version: 2
 plan:
   project-key: OH
-  key: OH-OP
+  key: OP
   name: Openhouse-Build
 
 stages:

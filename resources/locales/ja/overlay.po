@@ -76,16 +76,16 @@ msgstr "無視"
 msgid "Fix"
 msgstr "修復"
 
-#: apps/openhouse-overlay/driver_check.cpp:373
+#: apps/openhouse-overlay/driver_check.cpp:376
 #: apps/openhouse-overlay/ui.cpp:517
 msgid "A SteamVR update replaced the openhouse driver"
 msgstr "SteamVR の更新で openhouse ドライバーが置き換えられました"
 
-#: apps/openhouse-overlay/driver_check.cpp:374
+#: apps/openhouse-overlay/driver_check.cpp:377
 msgid "Dongle or device firmware needs an update"
 msgstr "ドングルまたはデバイスのファームウェアを更新してください"
 
-#: apps/openhouse-overlay/driver_check.cpp:375
+#: apps/openhouse-overlay/driver_check.cpp:378
 #: apps/openhouse-overlay/ui.cpp:547
 #, c-format
 msgid "openhouse %s is available"

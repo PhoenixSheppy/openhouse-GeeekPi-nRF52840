@@ -50,7 +50,7 @@ Doorman is completely optional. Valve and HTC dongles keep working the same way.
 | Nordic nRF52840 Dongle (PCA10059) | Nordic | Press its RESET button | Nordic's own dongle |
 | Pro Micro nRF52840 (nice!nano and clones) | Adafruit UF2 | Short RST and GND twice quickly | The antenna on the board is weak. Soldering an antenna to the board is highly recommended |
 | Kuroshin | Nordic | Open it and briefly short pads 1 and 5 | Only the version with the anime character on the board is tested |
-| nRF52840 MDK USB Dongle (Makerdiary, GeeekPi) | UF2 | Unplug it and hold its button while plugging it back in | Under **Other Dongles** in the installer. Not tested yet |
+| nRF52840 MDK USB Dongle (Makerdiary, GeeekPi) | UF2 | Unplug it and hold its button while plugging it back in | Under **Other Dongles** in the installer |
 | Generic nRF52840/nRF52833 dongles | Adafruit UF2 or Nordic | Depends on the dongle (usually its reset button, twice for UF2) | Under **Other Dongles** in the installer. Not every dongle is tested |
 | SlimeVR nRF52840/nRF52833 based dongles | Adafruit UF2 | The installer does it for you | SlimeVR receivers: Butterfly P2/P5/DG1, FoxDongle (33, NEO), FoxProMicro RFEK, NekoNya Receiver, Dawn Tracker Receiver 2, SK Cheesecake Receiver 33, AeroRX R1, Estenova R1, Styria R1 and the etee Dongle |
 | GE90 90dongle nRF52833 | Nordic | Depends on the dongle | Under **Other Dongles** in the installer |
@@ -179,6 +179,8 @@ Dongles can remember up to 64 devices. It will still connect to only 10 devices 
 A repeater is a second dongle you place somewhere else in your room. When your main dongle misses the data of a device, the repeater sends it to the main dongle instead. It helps when a device keeps dropping in one part of your room, like when it's behind you or when you're lying down
 
 **Repeaters do not require any setup!** Any Doorman dongle that has nothing connected to it becomes a repeater when it hears a dongle with devices. If you turn on one of its own devices or pair something to it, it goes back to being a normal dongle
+
+If a repeater isn't plugged into a PC (like on a charger), it leaves its devices to the dongle on your PC. It only takes one if no other dongle does
 
 The radios in NekoVR and Tundra receivers don't do this, as they're right next to each other and it wouldn't help. You can turn it on from the dongle manager if you want to
 

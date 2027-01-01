@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(liblighthouse VERSION 1.1.0 LANGUAGES CXX)
+project(liblighthouse VERSION 1.1.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -213,6 +213,13 @@ if(LH_BUILD_USB)
     target_include_directories(lhcapture PRIVATE src)
     target_link_libraries(lhcapture PRIVATE lh_usb nlohmann_json::nlohmann_json)
     install(TARGETS lhtool lhcapture RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    # One zip about trackers without light, for testers. Built only when asked for, never packaged.
+    add_executable(tracker-report EXCLUDE_FROM_ALL apps/tracker-report/main.cpp)
+    target_include_directories(tracker-report PRIVATE src)
+    target_link_libraries(tracker-report PRIVATE lh_usb lh_report lh_common)
+    if(WIN32)
+      target_link_libraries(tracker-report PRIVATE shell32 ole32)
+    endif()
   endif()
 endif()
 
@@ -686,6 +693,7 @@ foreach(entry
     "driver_lighthouse|openhouse SteamVR lighthouse driver"
     "lhtool|openhouse replay and diagnostics tool"
     "lhcapture|openhouse device recorder"
+    "tracker-report|openhouse tracker report"
     "openhouse-overlay|openhouse overlay|openhouse.ico"
     "doorman-dongle-manager|Doorman Dongle Manager|dongle-manager.ico"
     "openhouse-updater|Doorman Firmware Updater|dongle-manager.ico"

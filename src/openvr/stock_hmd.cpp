@@ -49,6 +49,13 @@ std::string Upper(std::string s) {
   return s;
 }
 
+// One our driver named as a headset (AllowHeadset); not the "*" of a forced load.
+bool IsAllowedHeadset(const char* serial) {
+  if (!serial || !*serial) return false;
+  std::lock_guard lock(g_openMutex);
+  return g_allowedHeadsets.count(Upper(serial)) > 0;
+}
+
 // Logs once per device that the stock driver doesn't get to see.
 void LogHidden(const std::string& device) {
   std::function<void(const std::string&)> log;
@@ -526,7 +533,9 @@ class StockHmd::Host : public IVRServerDriverHost {
  public:
   explicit Host(StockHmd* owner) : owner_(owner) {}
   bool TrackedDeviceAdded(const char* serial, ETrackedDeviceClass cls, ITrackedDeviceServerDriver* driver) override {
-    if (cls != TrackedDeviceClass_HMD) return true;  // ours already; the stock one stays inactive
+    // Others are ours already; the stock one stays inactive. A headset may come as another class (a Somnium
+    // VR1, which Somnium's driver turns into the headset): passed on as the stock driver has it.
+    if (cls != TrackedDeviceClass_HMD && !IsAllowedHeadset(serial)) return true;
     auto* proxy = new DeviceProxy(owner_, serial ? serial : "", driver);
     {
       std::lock_guard lock(owner_->mutex_);

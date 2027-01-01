@@ -1203,7 +1203,7 @@ void Ui::Slots(const DongleState& d) {
     if (TintButton(off, kWarn, width)) Current()->PowerOffAll(Report(off));
     ImGui::EndDisabled();
     ImGui::SameLine();
-    ImGui::BeginDisabled(d.paired == 0);
+    ImGui::BeginDisabled(d.paired == 0 && d.pairedList.empty());   // (a device without a slot too)
     if (TintButton(label, kBad, width)) ImGui::OpenPopup(TR("Unpair all?"));
     ImGui::EndDisabled();
   }
@@ -1397,13 +1397,14 @@ void Ui::ReceiverOverview(const std::vector<RadioView>& radios) {
         if (rv.state.joined) rv.dongle->PowerOffAll(Report(off));
     ImGui::EndDisabled();
     ImGui::SameLine();
-    ImGui::BeginDisabled(paired == 0);
+    const bool any = std::any_of(radios.begin(), radios.end(), [](const auto& rv) { return rv.state.paired || !rv.state.pairedList.empty(); });
+    ImGui::BeginDisabled(!any);
     if (TintButton(label, kBad, width)) ImGui::OpenPopup(TR("Unpair all?"));
     ImGui::EndDisabled();
   }
   if (Confirm(TR("Unpair all?"), TR("Every device will need to be paired again")))
     for (const auto& rv : radios)
-      if (rv.state.paired) rv.dongle->Forget(-1, Report(TR("Unpair all")));
+      if (rv.state.paired || !rv.state.pairedList.empty()) rv.dongle->Forget(-1, Report(TR("Unpair all")));
   ImGui::Spacing();
   const float gap = ImGui::GetStyle().ItemSpacing.x;
   const float tw = (ImGui::GetContentRegionAvail().x - gap * 3) / 4;
@@ -3188,6 +3189,7 @@ void Ui::Repeater(const DongleState& d) {
     WaitRow(now_);
     return;
   }
+  RepeaterPaired(d);
   switch (RoleOf(d)) {
     case Role::Repeater: RepeaterSelf(d); break;
     case Role::Spare: RepeaterSpare(d); break;
@@ -3704,6 +3706,23 @@ void Ui::RepeaterMain(const DongleState& d) {
       ImGui::Dummy(ImVec2(W, fh));
     }
   }
+}
+
+// The devices paired to this dongle: one meant as a repeater takes them from the main while they're paired to both.
+void Ui::RepeaterPaired(const DongleState& d) {
+  const int n = std::max(d.paired, int(d.pairedList.size()));
+  if (const auto dongle = Current()) dongle->WantPairedList();
+  if (n) {
+    const char* label = TR("Unpair all");
+    ImGui::Spacing();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(lh::i18n::Fmt(TRN("%d device paired", "%d devices paired", n), n).c_str());
+    ImGui::SameLine();
+    if (TintButton(label, kBad, FitWidth(ImGui::GetFontSize() * 8, {label}))) ImGui::OpenPopup(TR("Unpair all?"));
+  }
+  if (Confirm(TR("Unpair all?"), RoleOf(d) == Role::Main ? TR("Every device will need to be paired again")
+                                                        : TR("Devices connected to this repeater will be unpaired. Are you sure?")))
+    if (const auto dongle = Current()) dongle->Forget(-1, Report(TR("Unpair all")));
 }
 
 // A dongle with nothing connected: it becomes a repeater by itself near a dongle that has devices.

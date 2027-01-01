@@ -20,6 +20,7 @@
  *      listens find without the retry scan (spare tails, sibling turns, probe turns), also while relaying.
  *  12. A follower that stops hearing its leader keeps polling every device while it looks for it.
  *  11. In step with more devices than the shared count: no restart storm, every device polled in turn.
+ *  13. A dongle on a charger leaves its devices to one on a PC, and takes one nobody else does.
  *   hop_test            exit status 0 when every check passed */
 #include <stdio.h>
 #include <stdlib.h>
@@ -711,6 +712,7 @@ static void test_repeater_mode(void)
 {
   memset(&pairs.r, 0, sizeof pairs.r); pairs.r.rmagic = ROLE_MAGIC;
   pairing_until_ms = 0; own_dev_ms = 0; auto_listen_ms = 0; auto_rep = 0; pairs_dirty = 0;
+  link_set_pc(1);
   uint8_t en = 9;
   CHECK(cmd_repeater_mode(0xFF, &en) == 0 && en == 1, "repeater mode on by default: %u", en);
   CHECK(cmd_repeater_mode(2, 0) == 2, "0x31 value 2 refused");
@@ -813,8 +815,8 @@ static void test_repeater_target(void)
 static void test_sync_cycle(void)
 {
   uint8_t beacon[DML_JOIN_LEN_S] = { DML_JOIN };
-  ms_ticks = 1000; link_on = 1; net_base = 1; sy_on_ms = ms_ticks - 60000u;
-  sy_peer[0].base = 2; sy_peer[0].ms = ms_ticks;
+  ms_ticks = 1000; link_on = 1; net_base = 0x01010101u; sy_on_ms = ms_ticks - 60000u;
+  sy_peer[0].base = 0x01010103u; sy_peer[0].ms = ms_ticks; sy_store();
   sy_need_slot = 799; sy_need_r8 = 0;
   sy_decide(5, 0);
   CHECK(sy_mode == SY_LEAD && sy_rank == 0 && sy_period() == 4700, "first leader cycle uses current needs");
@@ -837,7 +839,7 @@ static void test_sync_cycle(void)
   sy_decide(6, 1);
   CHECK(sy_slot8 == 106 && sy_n == 6 && sy_r8 == 16 && sy_period() == 5916, "take the next JOIN's tuple");
 
-  net_base = 3;
+  net_base = 0x01010105u;
   sy_heard(beacon, sizeof beacon, 10000);   /* twice: a dongle not known yet, next to one that is */
   sy_heard(beacon, sizeof beacon, 10000);
   sy_decide(8, 1);
@@ -849,15 +851,15 @@ static void test_sync_cycle(void)
 static uint32_t sync_missed_period(uint8_t slot8, uint8_t slots, uint8_t from, uint8_t to, unsigned *scans)
 {
   const uint32_t last_tail = 1000000;
-  const uint32_t root = 1;
+  const uint32_t root = 0x01010101u;
   uint8_t beacon[DML_JOIN_LEN_S] = { DML_JOIN };
   memcpy(beacon + 1, &root, sizeof root);
   beacon[30] = DML_SYNC_F_LEAD;
   beacon[31] = slot8;
   beacon[32] = slots;
   beacon[35] = from;
-  memset(sy_peer, 0, sizeof sy_peer);
-  net_base = 2; sy_mode = SY_ALONE; sy_disc_ms = 0; sy_lost = 0;
+  memset(sy_peer, 0, sizeof sy_peer); sy_store();
+  net_base = 0x01010103u; sy_mode = SY_ALONE; sy_disc_ms = 0; sy_lost = 0;
   ms_ticks = last_tail / 1000u;
   sy_heard(beacon, sizeof beacon, last_tail + TX_ADDR_US);
   const uint32_t old_period = sy_period();
@@ -970,15 +972,15 @@ static void rank_hear(uint32_t base, uint8_t flags)
    ninth runs on its own. Dongles from before 0x0040 (flags 0x01 / 0x02) are neither followed nor counted as in step. */
 static void test_sync_eight(void)
 {
-  const uint32_t root = 0x01000000u;
+  const uint32_t root = 0x01010101u;
   unsigned taken = 0;
   for (int me = 1; me <= 8; me++) {
-    memset(sy_peer, 0, sizeof sy_peer);
+    memset(sy_peer, 0, sizeof sy_peer); sy_store();
     ms_ticks = 1000; link_on = 1; sy_off = 0; sy_mode = SY_ALONE; sy_root_misses = 0;
-    net_base = root + (uint32_t)me;
+    net_base = root + 2u * (uint32_t)me;
     rank_hear(root, DML_SYNC_F_LEAD);
     for (int k = 1; k < me; k++) {                          /* the followers below it */
-      sy_sibling_rx = 1; rank_hear(root + (uint32_t)k, DML_SYNC_F_FOLLOW); sy_sibling_rx = 0;
+      sy_sibling_rx = 1; rank_hear(root + 2u * (uint32_t)k, DML_SYNC_F_FOLLOW); sy_sibling_rx = 0;
     }
     sy_decide(3, 0);
     if (me == 8) { CHECK(sy_mode == SY_ALONE, "a ninth dongle runs on its own"); continue; }
@@ -1002,9 +1004,9 @@ static void test_sync_eight(void)
   CHECK(taken == 0xFEu, "seven followers fill counts 1-7");
 
   /* the leader of eight listens in all seven turns */
-  memset(sy_peer, 0, sizeof sy_peer);
+  memset(sy_peer, 0, sizeof sy_peer); sy_store();
   net_base = root; sy_mode = SY_ALONE;
-  for (int k = 1; k <= 7; k++) rank_hear(root + (uint32_t)k, DML_SYNC_F_FOLLOW);
+  for (int k = 1; k <= 7; k++) rank_hear(root + 2u * (uint32_t)k, DML_SYNC_F_FOLLOW);
   sy_decide(3, 0);
   CHECK(sy_mode == SY_LEAD, "the lowest base leads seven");
   unsigned lead_rx = 0;
@@ -1016,8 +1018,8 @@ static void test_sync_eight(void)
   CHECK(lead_rx == 0xFEu, "the leader listens on counts 1-7");
 
   /* an older dongle's flags: never followed */
-  memset(sy_peer, 0, sizeof sy_peer);
-  net_base = root + 5u; sy_mode = SY_ALONE;
+  memset(sy_peer, 0, sizeof sy_peer); sy_store();
+  net_base = root + 10u; sy_mode = SY_ALONE;
   uint8_t old_lead[DML_JOIN_LEN_S] = { DML_JOIN };
   memcpy(old_lead + 1, &root, sizeof root);
   old_lead[30] = 0x02; old_lead[31] = 103; old_lead[32] = 3;
@@ -1080,7 +1082,7 @@ static void rank_contest(uint32_t lower)
 static void test_sync_follower_rank(void)
 {
   const uint32_t root = 0x01010101u, lower = 0x01010105u, higher = 0x41010105u;
-  memset(sy_peer, 0, sizeof sy_peer);
+  memset(sy_peer, 0, sizeof sy_peer); sy_store();
   ms_ticks = 1000; link_on = 1; sy_off = 0; sy_mode = SY_ALONE; net_base = higher;
   sy_probe_left = sy_probe_shift = sy_sibling_rx = 0;
   const uint32_t losses = sy_lost;
@@ -1280,7 +1282,7 @@ static void repeater_main(uint8_t pinned, uint8_t present, int slots)
 {
   const uint32_t start = 100000;
   reset_all(start);
-  memset(sy_peer, 0, sizeof sy_peer);
+  memset(sy_peer, 0, sizeof sy_peer); sy_store();
   memset(sats, 0, sizeof sats); memset(rly, 0, sizeof rly); memset(loss16, 0, sizeof loss16);
   memset(sl, 0, sizeof sl); memset(&pairs, 0, sizeof pairs); memset(&sizing, 0, sizeof sizing);
   memset(ru_fast, 0, sizeof ru_fast); memset(ru_slow, 0, sizeof ru_slow);
@@ -1291,7 +1293,7 @@ static void repeater_main(uint8_t pinned, uint8_t present, int slots)
   ru_on = ru_win_s = ru_backoff_s = ru_win_lost = ru_win_taken = 0;
   sy_off = sy_cnt = sy_n = sy_slot8 = sy_r8 = sy_next_r8 = sy_anchor_new = sy_sibling_rx = 0;
   sy_probe_left = sy_probe_shift = sy_root_misses = 0;
-  sy_mode = SY_ALONE; net_base = 1; link_on = 1;
+  sy_mode = SY_ALONE; net_base = 0x01010101u; link_on = 1;
   sat_r = sat_next_ok = sat_auto = rc_state = rr_len = join_cyc = 0;
   sv_started = 1; sv_search = sv_coast_run = sv_auto = rq_new = rq_any = rq_out_len = 0;
   ex_budget = ex_cycles = ex_hn = 0; tmode_req = 3; test_drop_pct = test_skip = ghost = 0;
@@ -1339,7 +1341,7 @@ static int follower_restart_resume(uint8_t from, uint8_t to, unsigned shift_beac
                                    uint8_t pinned, uint32_t *longest)
 {
   repeater_main(pinned, pinned, 3);
-  const uint32_t root = 1, lower = 2, reserve = 864u;
+  const uint32_t root = 0x01010101u, lower = 0x01010103u, reserve = 864u;
   const uint32_t old_period = 3u * 8u * from + reserve + 700u;
   const uint32_t new_period = 3u * 8u * to + reserve + 700u;
   const uint32_t last_beacon = t_c - 700u;
@@ -1351,7 +1353,7 @@ static int follower_restart_resume(uint8_t from, uint8_t to, unsigned shift_beac
   join[30] = DML_SYNC_F_LEAD;
   join[31] = from; join[32] = 3; join[35] = reserve / 8u;
 
-  net_base = rank == 2 ? lower + 1u : lower;
+  net_base = rank == 2 ? lower + 2u : lower;
   sy_heard(join, DML_JOIN_LEN_S, last_beacon + TX_ADDR_US);
   if (rank == 2) rank_hear(lower, DML_SYNC_F_FOLLOW);
   sy_probe_left = (uint8_t)probe;
@@ -1512,14 +1514,14 @@ typedef struct { uint32_t gap, period, found_ms; unsigned behind, lost, blocked;
 static drought_t drought_run(int slots, unsigned quiet_ms, uint32_t shift_us)
 {
   repeater_main(0, 0, slots);
-  const uint32_t root = 1, period = (uint32_t)slots * 59u * 8u + 700u;
+  const uint32_t root = 0x01010101u, period = (uint32_t)slots * 59u * 8u + 700u;
   uint8_t *join = air_sibling + 1;
   memset(air_sibling, 0, sizeof air_sibling);
   air_sibling[0] = DML_JOIN_LEN_S;
   join[0] = DML_JOIN;
   memcpy(join + 1, &root, sizeof root);
   join[30] = DML_SYNC_F_LEAD; join[31] = 59; join[32] = (uint8_t)slots;
-  net_base = 2;
+  net_base = 0x01010103u;
   const uint32_t last = t_c - 700u;
   sy_heard(join, DML_JOIN_LEN_S, last + TX_ADDR_US);
   t_c -= period; cycle_len = period;
@@ -1581,14 +1583,14 @@ static void test_sync_drought(void)
 static uint32_t realign_run(int slots, uint8_t slot8, uint32_t shift_us, uint32_t *gap)
 {
   repeater_main(0, 0, slots);
-  const uint32_t root = 1, period = (uint32_t)slots * slot8 * 8u + 700u;
+  const uint32_t root = 0x01010101u, period = (uint32_t)slots * slot8 * 8u + 700u;
   uint8_t *join = air_sibling + 1;
   memset(air_sibling, 0, sizeof air_sibling);
   air_sibling[0] = DML_JOIN_LEN_S;
   join[0] = DML_JOIN;
   memcpy(join + 1, &root, sizeof root);
   join[30] = DML_SYNC_F_LEAD; join[31] = slot8; join[32] = (uint8_t)slots;
-  net_base = 2;
+  net_base = 0x01010103u;
   const uint32_t last = t_c - 700u;
   sy_heard(join, DML_JOIN_LEN_S, last + shift_us + TX_ADDR_US);   /* the JOIN heard: shift_us off this one's grid */
   t_c -= period; cycle_len = period;
@@ -1720,7 +1722,7 @@ static void test_home_split(void)
     CHECK(split_flags() & DML_SYNC_F_SPLIT, "it still says it shares");
     cmd_base(base, 2);                                      /* one more shares than its host has: another PC's */
     sy_mode = me ? SY_FOLLOW : SY_LEAD;
-    home_split(3); ms_ticks += SPLIT_ON_MS; home_split(3);
+    home_split(3); ms_ticks += SPLIT_MORE_MS; home_split(3);
     CHECK(home == dml_share(3, me), "another PC's dongle there: a share (%04x)", home);
     cmd_base(base, 2);
     CHECK(home == dml_share(3, me), "the same set again leaves the share");
@@ -1739,48 +1741,105 @@ static void test_home_split(void)
 
 /* A JOIN that reached this dongle wrong, the CRC-16 passing anyway (upstream issue 358): one from an address nobody has
    isn't another dongle. It made a fourth of three, whose channels were then shared out across their host's, and a
-   lower address than the leader's was a new leader to follow. */
-static void hear_join(uint32_t base, uint8_t flags)
+   lower address than the leader's was a new leader to follow. The same wrong address came again and again, so hearing
+   it twice proves nothing: the beacon's own check does (checked), for an older dongle's the address and the wait. */
+static void hear_join(uint32_t base, uint8_t flags, uint32_t wrong, int checked)
 {
-  uint8_t p[DML_JOIN_LEN_S] = { DML_JOIN };
+  uint8_t p[DML_JOIN_LEN_C] = { DML_JOIN };
   memcpy(p + 1, &base, 4);
   p[14] = 0xFF; p[28] = 60; p[29] = 3; p[30] = flags | DML_SYNC_F_SPLIT;
   if (flags & DML_SYNC_F_LEAD) { p[30] |= 2u << DML_SYNC_N_SHIFT; p[31] = 60; p[32] = 3; }
-  sy_heard(p, DML_JOIN_LEN_S, us_now());
+  const uint32_t check = dml_join_check(p);
+  memcpy(p + DML_JOIN_LEN_S, &check, 4);
+  p[19] = 7; p[20] = 9; p[33] = 37;                         /* filled in as it goes out */
+  base ^= wrong; memcpy(p + 1, &base, 4);
+  sy_heard(p, checked ? DML_JOIN_LEN_C : DML_JOIN_LEN_S, us_now());
+}
+static void garbled_run(int me, int checked, int again)
+{
+  static const uint32_t base[3] = { 0x013B095Bu, 0x4D212771u, 0x5B03516Fu };
+  static const uint16_t own[3] = { 0x001F, 0x03E0, 0xFC00 };
+  repeater_main(0, 0, 3);
+  net_base = base[me]; sy_need_n = 3; sy_mode = SY_ALONE; sy_sibling_rx = 0; sy_on_ms = 0; sy_root = 0;
+  memset(sy_peer, 0, sizeof sy_peer); sy_store();
+  cmd_base(own[me], 3);
+  unsigned roots = 0, shares = 0, alone = 0;
+  uint32_t wrong = 0; int from = 0;
+  for (int s = 0; s < 6000; s++) {                          /* 10 minutes */
+    ms_ticks += 100;
+    for (int i = 0; i < 3; i++) if (i != me) hear_join(base[i], i ? DML_SYNC_F_FOLLOW : DML_SYNC_F_LEAD, 0, checked);
+    /* A garbled one every 3 s, as often as in the log or more. again: each comes twice, 2 s apart, and with an
+       address a dongle could have. */
+    const int t = again ? s % 200 : s % 30;
+    if (s > 100 && (t == 0 || (again && t == 20))) {
+      if (t == 0) {
+        from = (me + 1 + (int)(rnd() % 2u)) % 3;
+        wrong = again ? 2u << (8u * (rnd() % 4u)) | 0x20u : 1u << (rnd() % 32u) ^ 1u << (rnd() % 32u);
+      }
+      hear_join(base[from], from ? DML_SYNC_F_FOLLOW : DML_SYNC_F_LEAD, wrong, checked);
+      if (me && sy_root != base[0]) roots++;
+    }
+    sy_decide(3, 0);
+    home_split(3);
+    if (s > 100) { shares += home != own[me]; alone += sy_mode != (me ? SY_FOLLOW : SY_LEAD); }
+  }
+  CHECK(!shares, "dongle %d (check %d, again %d) left its host's channels for %u of 6000 cycles", me, checked, again, shares);
+  if (!checked && again) return;                            /* (an older dongle's: timing may slip, the channels don't) */
+  CHECK(!roots, "dongle %d (check %d) took a garbled address for its leader %u times", me, checked, roots);
+  CHECK(!alone, "dongle %d (check %d) out of step for %u of 6000 cycles", me, checked, alone);
+  if (me) return;
+  /* a fourth that is there is taken in, at once with the check, else by its second JOIN, and shares after SPLIT_MORE_MS */
+  for (int s = 0; s <= (int)SPLIT_MORE_MS / 100 + 1; s++) {
+    ms_ticks += 100;
+    for (int i = 1; i < 3; i++) hear_join(base[i], DML_SYNC_F_FOLLOW, 0, checked);
+    hear_join(0x417F6F01u, DML_SYNC_F_FOLLOW, 0, checked);
+    if (s % 40 == 39) { sy_mode = SY_ALONE; home_split(3); }  /* a moment out of step doesn't start the wait over */
+    sy_decide(3, 0); home_split(3);
+    CHECK(sp_n == (s || checked ? 4 : 3), "a real fourth dongle: %u share", sp_n);
+    if (s == 0 || s == (int)SPLIT_MORE_MS / 100 - 2) CHECK(home == own[0], "not at once (%04x)", home);
+  }
+  CHECK(home == dml_share(4, 0), "a real fourth dongle: the channels are shared (%04x)", home);
+}
+/* An address that changes where it's stored, no JOIN involved: a phantom beside the real dongle once that is heard
+   again, or a leader nobody has. */
+static void stored_run(int me, int copy, int at)
+{
+  static const uint32_t base[3] = { 0x013B095Bu, 0x4D212771u, 0x5B03516Fu };
+  static const uint16_t own[3] = { 0x001F, 0x03E0, 0xFC00 };
+  repeater_main(0, 0, 3);
+  net_base = base[me]; sy_need_n = 3; sy_mode = SY_ALONE; sy_sibling_rx = 0; sy_on_ms = 0; sy_root = 0; sy_mended = 0;
+  memset(sy_peer, 0, sizeof sy_peer); sy_store();
+  cmd_base(own[me], 3);
+  unsigned shares = 0, alone = 0, changed = 0;
+  for (int s = 0; s < 6000; s++) {                          /* 10 minutes, a change every 3 s */
+    ms_ticks += 100;
+    for (int i = 0; i < 3; i++) if (i != me) hear_join(base[i], i ? DML_SYNC_F_FOLLOW : DML_SYNC_F_LEAD, 0, 1);
+    if (s > 100 && s % 30 == 0) {
+      int k = SYNC_PEERS;                                   /* the leader's */
+      if (at == 0) for (k = 0; k < SYNC_PEERS && !sy_peer[k].base; k++) {}
+      *(copy ? &sy_copy[copy - 1][k] : sy_addr(k)) ^= 0x62u; changed++;
+    }
+    sy_decide(3, 0); home_split(3);
+    if (s > 100) { shares += home != own[me]; alone += sy_mode != (me ? SY_FOLLOW : SY_LEAD); }
+  }
+  CHECK(!shares && !alone, "dongle %d, copy %d of its %s changed: off its channels %u, out of step %u of 6000", me, copy, at ? "leader's address" : "list", shares, alone);
+  CHECK(sy_mended == changed, "every change is counted (%u of %u)", sy_mended, changed);
 }
 static void test_garbled_join(void)
 {
-  static const uint32_t base[3] = { 0x013B095Bu, 0x4C21A7F0u, 0x9A03D16Eu };
-  static const uint16_t own[3] = { 0x001F, 0x03E0, 0xFC00 };
-  for (int me = 0; me < 3; me++) {
-    repeater_main(0, 0, 3);
-    net_base = base[me]; sy_need_n = 3; sy_mode = SY_ALONE; sy_sibling_rx = 0; sy_on_ms = 0; sy_root = 0;
-    memset(sy_peer, 0, sizeof sy_peer);
-    cmd_base(own[me], 3);
-    unsigned roots = 0, shares = 0, alone = 0;
-    for (int s = 0; s < 6000; s++) {                        /* 10 minutes, a garbled one every 3 s */
-      ms_ticks += 100;
-      for (int i = 0; i < 3; i++) if (i != me) hear_join(base[i], i ? DML_SYNC_F_FOLLOW : DML_SYNC_F_LEAD);
-      if (s > 100 && s % 30 == 0) {
-        const int i = (me + 1 + (int)(rnd() % 2u)) % 3;
-        hear_join(base[i] ^ 1u << (rnd() % 32u) ^ 1u << (rnd() % 32u), i ? DML_SYNC_F_FOLLOW : DML_SYNC_F_LEAD);
-        if (me && sy_root != base[0]) roots++;
-      }
-      sy_decide(3, 0);
-      home_split(3);
-      if (s > 100) { shares += home != own[me]; alone += sy_mode != (me ? SY_FOLLOW : SY_LEAD); }
-    }
-    CHECK(!roots, "dongle %d took a garbled address for its leader %u times", me, roots);
-    CHECK(!alone, "dongle %d out of step for %u of 6000 cycles", me, alone);
-    CHECK(!shares, "dongle %d left its host's channels for %u of 6000 cycles", me, shares);
-    if (me) continue;
-    /* a fourth that is there is taken in, by its second JOIN */
-    hear_join(0xC0FFEE01u, DML_SYNC_F_FOLLOW); ms_ticks += 100; hear_join(0xC0FFEE01u, DML_SYNC_F_FOLLOW);
-    sy_decide(3, 0); home_split(3);
-    CHECK(sp_n == 4, "a real fourth dongle: %u share", sp_n);
-  }
+  for (int me = 0; me < 3; me++) for (int k = 0; k < 6; k++) stored_run(me, k % 3, k / 3);
+  for (int me = 0; me < 3; me++) for (int k = 0; k < 4; k++) garbled_run(me, k & 1, k >> 1);
+  /* an address no dongle can have isn't one, however often it's heard (both are from the log) */
+  repeater_main(0, 0, 3);
+  CHECK(!sy_real(0x0138095Bu) && !sy_real(0x0138095Bu) && !sy_real(0x003B095Bu) && sy_real(0x013B095Bu), "an address no dongle can have");
+  /* the beacon this dongle sends carries the check, and is as another takes it */
+  repeater_main(0, 0, 3);
+  sy_need_n = 3; assign_left = 0;
+  join_beacon(0);
+  uint32_t c; memcpy(&c, pkt_tx + 1 + DML_JOIN_LEN_S, 4);
+  CHECK(pkt_tx[0] == DML_JOIN_LEN_C && c == dml_join_check(pkt_tx + 1), "the beacon carries its check");
   run_radio_clock = 0; radio_step = NULL; reset_all(100000);
-  printf("  garbled JOINs: no dongle that isn't there, no leader changed\n");
+  printf("  garbled JOINs, stored addresses changed: no dongle that isn't there, no leader changed\n");
 }
 
 /* A dongle behind its schedule still does its work while an exchange is on the air (USB here; decoding goes by the
@@ -1826,8 +1885,8 @@ static void test_full_cycle(void)
   static const uint16_t takes[] = { 1150, 1210, 1250, 1350, 1500 };
   for (unsigned c = 0; c < sizeof takes / sizeof *takes; c++) {
     repeater_main(0, 0, 10);
-    net_base = 1; air_slots = 0;
-    sy_peer[0].base = 2; sy_peer[0].flags = DML_SYNC_F_FOLLOW; sy_peer[0].slot8 = 150; sy_peer[0].n = 10;
+    net_base = 0x01010101u; air_slots = 0;
+    sy_peer[0].base = 0x01010103u; sy_peer[0].flags = DML_SYNC_F_FOLLOW; sy_peer[0].slot8 = 150; sy_peer[0].n = 10; sy_store();
     for (int i = 0; i < 10; i++) sl[i].ans_len = 187;
     full_us = air_takes = takes[c]; air_jitter = 200; resp_trim = trim_ok = 0; srand(1); full_beacons = full_late = 0; full_lag = 0;
     air_tracker_poll = drought_answer; observe_air_join = full_join;
@@ -1894,7 +1953,7 @@ static void test_join_time(void)
   uint32_t worst = 0, sum = 0; unsigned joined = 0;
   for (unsigned k = 0; k < 30; k++) {
     repeater_main(0, 0, 10);
-    const uint32_t root = 1; net_base = 2;
+    const uint32_t root = 0x01010101u; net_base = 0x01010103u;
     uint8_t *join = air_sibling + 1;
     memset(air_sibling, 0, sizeof air_sibling);
     air_sibling[0] = DML_JOIN_LEN_S; join[0] = DML_JOIN; memcpy(join + 1, &root, sizeof root);
@@ -1922,7 +1981,7 @@ static void test_join_time(void)
   sum = worst = 0; joined = 0;
   for (unsigned k = 0; k < 30; k++) {
     repeater_main(0, 0, 10);
-    const uint32_t root = 1; net_base = 2; sy_on_ms = 0; sy_lost = 0; sy_disc_ms = ms_ticks;
+    const uint32_t root = 0x01010101u; net_base = 0x01010103u; sy_on_ms = 0; sy_lost = 0; sy_disc_ms = ms_ticks;
     uint8_t *join = air_sibling + 1;
     memset(air_sibling, 0, sizeof air_sibling);
     air_sibling[0] = DML_JOIN_LEN_S; join[0] = DML_JOIN; memcpy(join + 1, &root, sizeof root);
@@ -1941,8 +2000,8 @@ static void test_join_time(void)
   CHECK(joined == 30 && worst < 12000u && sum / 30u < 5000u, "just started: joined %u of 30, on average after %u ms, at worst %u ms", joined, sum / 30u, worst);
   printf("  just started next to a leader: %u of 30, on average after %u ms, at worst %u ms\n", joined, sum / 30u, worst);
   /* the lowest base just started: heard others, but says hello first */
-  repeater_main(0, 0, 3); net_base = 1; sy_on_ms = 0;
-  sy_peer[0].base = 2; sy_peer[0].ms = ms_ticks;
+  repeater_main(0, 0, 3); net_base = 0x01010101u; sy_on_ms = 0;
+  sy_peer[0].base = 0x01010103u; sy_peer[0].ms = ms_ticks; sy_store();
   sy_decide(3, 0);
   CHECK(sy_mode == SY_ALONE, "a dongle that just started doesn't lead yet");
   ms_ticks += SYNC_HELLO_MS; sy_peer[0].ms = ms_ticks;
@@ -1994,8 +2053,8 @@ static void test_recovery_listen_room(void)
   static const uint16_t left[] = { 350, 250 };
   for (unsigned i = 0; i < 2; i++) {
     repeater_main(0, 0, 3);
-    const uint32_t root = 1;
-    net_base = 2;
+    const uint32_t root = 0x01010101u;
+    net_base = 0x01010103u;
     uint8_t *join = air_sibling + 1;
     memset(air_sibling, 0, sizeof air_sibling);
     air_sibling[0] = DML_JOIN_LEN_S;
@@ -2028,8 +2087,8 @@ static void repeater_peer(uint32_t base, uint8_t r8)
 
 static void repeater_cycle(void)
 {
-  repeater_peer(2, 0);
-  repeater_peer(3, 0);
+  repeater_peer(0x01010103u, 0);
+  repeater_peer(0x01010105u, 0);
   link_poll();
   ms_ticks = (t_c + cycle_len) / 1000u;
 }
@@ -2164,8 +2223,8 @@ static void test_repeater_probe_sibling(void)
 {
   repeater_main(1, 1, DML_SLOTS);
   sats[0].quiet = SAT_ABSENT_N;
-  const uint32_t root = 1, lower = 2;
-  net_base = 3;
+  const uint32_t root = 0x01010101u, lower = 0x01010103u;
+  net_base = 0x01010105u;
   rank_hear(root, DML_SYNC_F_LEAD);
   rank_hear(lower, DML_SYNC_F_FOLLOW);
   const uint32_t anchor = sy_anchor;
@@ -2227,7 +2286,7 @@ static void test_repeater_probe_phase(void)
   while (ms_ticks - start < 3000u) {
     const uint32_t now = ms_ticks;
     air_repeaters = now >= back;
-    repeater_peer(2, 0);
+    repeater_peer(0x01010103u, 0);
     sy_peer[0].slot8 = 1; sy_peer[0].n = 1;
     ex_budget = 550;                                    /* a short measured slot, with a 250-byte answer limit */
     link_poll();
@@ -2247,7 +2306,7 @@ static void test_repeater_late_command(void)
   cycle = 1;
   ex_budget = 624;                                          /* 744 us adaptive slot with a 250-byte cap */
   for (int k = 0; k < DML_SLOTS; k++) sl[k].batch = 1;     /* (batching radios: no Tracker 1.0 guard) */
-  repeater_peer(2, 108);
+  repeater_peer(0x01010103u, 108);
   sy_peer[0].slot8 = 93; sy_peer[0].n = 1;
   sy_mode = SY_LEAD; sy_cnt = 1; sy_slot8 = 93; sy_n = 1; sy_r8 = 108;
   cycle_len = sy_period();
@@ -2300,15 +2359,15 @@ static void test_repeater_restart(void)
   repeater_main(1, 1, 6);
   const uint8_t healthy = (uint8_t)((sat_reserve() + SAT_JOIN_US - SAT_TAIL_US + 7u) / 8u);
   CHECK(!sy_r8, "restarted leader starts at zero reserve");
-  repeater_peer(2, healthy);
+  repeater_peer(0x01010103u, healthy);
   link_poll();
   CHECK(sy_mode == SY_LEAD && sy_r8 == healthy,
         "restarted leader takes its healthy follower's full reserve on the first cycle");
 
   /* The follower's local demand goes into its JOIN even if the leader still announces zero. */
   repeater_main(1, 0, 6);
-  net_base = 2; sats[0].quiet = SAT_ABSENT_N;
-  uint8_t lead[DML_JOIN_LEN_S] = { DML_JOIN, 1 };
+  net_base = 0x01010103u; sats[0].quiet = SAT_ABSENT_N;
+  uint8_t lead[DML_JOIN_LEN_S] = { DML_JOIN, 1, 1, 1, 1 };
   lead[28] = lead[31] = 106; lead[29] = lead[32] = 6; lead[30] = DML_SYNC_F_LEAD;
   const uint32_t start = ms_ticks;
   for (unsigned i = 0; ms_ticks - start < 1500u; i++) {
@@ -2377,8 +2436,8 @@ static void coast_follower(uint8_t tag, int ppm, uint8_t pinned)
   ghost = 1;
   sy_disc_ms = ms_ticks; sy_behind = sy_lost = 0;
   sy_my_beacon = sy_d = sy_rank = sy_root_misses = 0;
-  net_base = 2;
-  uint8_t beacon[DML_JOIN_LEN_S] = { DML_JOIN, 1 };
+  net_base = 0x01010103u;
+  uint8_t beacon[DML_JOIN_LEN_S] = { DML_JOIN, 1, 1, 1, 1 };
   beacon[30] = DML_SYNC_F_LEAD;
   beacon[31] = 91;                                          /* 728 us slots */
   beacon[32] = 3;
@@ -2535,7 +2594,7 @@ static void test_current_join_lag(void)
     const uint32_t actual = timed_join_launch - tails[i];
     const uint8_t lag = timed_join_frame[1 + 33];
     const uint32_t since = timed_join_frame[1 + 19] | (uint32_t)timed_join_frame[1 + 20] << 8;
-    CHECK(timed_join_frame[0] == DML_JOIN_LEN_S && air_join_compares == previous + i + 1 &&
+    CHECK(timed_join_frame[0] == DML_JOIN_LEN_C && air_join_compares == previous + i + 1 &&
           (delays[i] < 0 ? actual == 0 : actual >= (uint32_t)delays[i] + 20 && actual <= expected[i] + 5) &&
           lag == (actual > UINT8_MAX ? UINT8_MAX : actual) && since == timed_join_launch - t_c,
           "timed JOIN %u: lag %u, actual %u, assignment age %u", i, lag, actual, since);
@@ -2769,11 +2828,11 @@ static int storm_answer(uint32_t start, uint8_t ch, const uint8_t *p)
 static unsigned storm_run(int own, uint8_t lead_n, int leader_learns, unsigned ms, int verbose)
 {
   repeater_main(0, 0, own);
-  net_base = 2; pairs.r.flags = ROLE_F_NO_AUTO;
+  net_base = 0x01010103u; pairs.r.flags = ROLE_F_NO_AUTO;
   air_tracker_poll = storm_answer; observe_air_join = storm_join;
   storm_joins = storm_heard = 0; storm_need_n = storm_need_slot8 = 0; storm_air = leader_learns == 2;
   memset(storm_polled, 0, sizeof storm_polled); memset(storm_gap, 0, sizeof storm_gap); storm_cycle = 0;
-  const uint32_t root = 1, t0 = stub_timer3.CC[0];
+  const uint32_t root = 0x01010101u, t0 = stub_timer3.CC[0];
   uint8_t slot8 = 59, n = lead_n;                         /* 472 us x lead_n, no reserve */
   uint32_t anchor = t0 + 300u;                            /* the leader's grid: its cycle starts */
   uint8_t beacon[DML_JOIN_LEN_S] = { DML_JOIN };
@@ -2848,6 +2907,87 @@ static int run_storm(void)
   return fails != 0;
 }
 
+/* A dongle on a charger with devices paired (test 13). pc: the other dongle's JOIN says it's on a PC. */
+static void other_join(int pc, int devices)
+{
+  const uint32_t base = 0x4C21A7F0u;
+  uint8_t p[DML_JOIN_LEN_C] = { DML_JOIN };
+  memcpy(p + 1, &base, 4);
+  p[14] = 0xFF; p[22] = (uint8_t)((devices ? 0x40 : 0) | (pc ? DML_JOIN_F_PC : 0)); p[28] = 60; p[29] = (uint8_t)devices;
+  const uint32_t check = dml_join_check(p);
+  memcpy(p + DML_JOIN_LEN_S, &check, 4);
+  sy_heard(p, DML_JOIN_LEN_C, us_now());
+}
+static void charger(void)
+{
+  repeater_main(0, 0, 0); list_reset();
+  memset(ent_ask_ms, 0, sizeof ent_ask_ms); memset(ent_keep_ms, 0, sizeof ent_keep_ms); memset(sy_peer, 0, sizeof sy_peer);
+  pairs.r.flags = 0; pairs.r.role = 0; auto_rep = 0; sy_sibling_rx = 0; pc_seen = pc_on = 0; pc_main_ms = 0;
+  ms_ticks = 200000;
+  for (int i = 0; i < 2; i++) { uint8_t id[8]; dev_id(i, id); memcpy(plist.e[i].id, id, 8); plist.e[i].used = 1; bind(i, i); }
+}
+/* Device 0 asks every 200 ms while the other dongle is heard; the ms until it's taken (-1: not within `ms`). */
+static int asks(int pc, int ms)
+{
+  for (int t = 0; t <= ms; t += 200, ms_ticks += 200) {
+    other_join(pc, 1); jreq(0, 0);
+    if (sl[0].active) { answered(0); return t; }
+  }
+  return -1;
+}
+static void test_charger_yield(void)
+{
+  charger(); jreq(0, 0);
+  CHECK(sl[0].active, "no other dongle: takes its device at once");
+  charger();
+  CHECK(asks(0, 1000) == 0, "other dongle not on a PC, or older: takes it at once");
+  charger(); link_set_pc(1);
+  CHECK(asks(1, 1000) == 0, "on a PC itself: takes it at once");
+  charger(); link_set_pc(1); link_set_pc(0);
+  CHECK(asks(1, 1000) == 0, "its PC went off: as before");
+  charger(); pairs.r.flags = ROLE_F_NO_AUTO;
+  CHECK(asks(1, 1000) == 0, "repeater mode off: takes it at once");
+  /* left to the dongle on the PC, and taken when that one doesn't */
+  charger();
+  const int t = asks(1, 30000);
+  CHECK(t >= (int)PC_WAIT_MS - 200 && t <= (int)PC_WAIT_MS + 400, "nobody took it: taken after %d ms", t);
+  ms_ticks += 1000; other_join(1, 1); pc_release();
+  CHECK(sl[0].active, "one it had to take isn't let go right away");
+  ms_ticks += PC_KEEP_MS; other_join(1, 1); pc_release();
+  CHECK(!sl[0].active, "let go again after PC_KEEP_MS");
+  /* asking now and then only (on the other dongle in between): never its own */
+  charger();
+  for (int i = 0; i < 20; i++) { other_join(1, 1); jreq(0, 0); ms_ticks += PC_ASK_GAP_MS + 500; }
+  CHECK(!sl[0].active, "a device that is elsewhere in between isn't taken");
+  /* devices it has when the PC's dongle turns up are let go, all of them, and it can be a repeater at once */
+  charger(); jreq(0, 0); answered(0); jreq(1, 0); answered(1);
+  CHECK(sl[0].active && sl[1].active, "both on the charger's dongle");
+  pc_release();
+  CHECK(sl[0].active && sl[1].active, "kept while no PC's dongle is heard");
+  auto_may_listen(2);
+  CHECK(!auto_idle(), "devices on a moment ago: a dongle");
+  other_join(1, 0); pc_release();
+  CHECK(!sl[0].active && !sl[1].active, "let go for the dongle on the PC");
+  CHECK(auto_idle(), "then a repeater without the 30 s wait");
+  CHECK(pairs.used == 3, "still paired");
+  /* the PC's dongle gone: its devices are its own again */
+  ms_ticks += PC_HEARD_MS + 10; jreq(0, 0);
+  CHECK(sl[0].active, "PC's dongle not heard any more: takes it at once");
+  /* plugged into a PC */
+  charger(); other_join(1, 1); link_set_pc(1); jreq(0, 0);
+  CHECK(sl[0].active, "plugged into a PC: a normal dongle at once");
+  pc_release();
+  CHECK(sl[0].active, "and keeps it");
+  /* pairing by hand isn't put off, and what it says itself */
+  charger(); other_join(1, 1); pairing_until_ms = ms_ticks + 30000u; jreq(5, 1);
+  CHECK(slot_of(5) >= 0 && sl[slot_of(5)].active, "pairing works as before");
+  link_set_pc(1);
+  join_beacon(0); CHECK(pkt_tx[1 + 22] & DML_JOIN_F_PC, "its JOIN says it's on a PC");
+  link_set_pc(0);
+  join_beacon(0); CHECK(!(pkt_tx[1 + 22] & DML_JOIN_F_PC), "and that it isn't");
+  list_reset(); pc_seen = pc_on = 0; pc_main_ms = 0;
+  printf("  charger: devices left to the PC's dongle, taken after %d ms when nobody does\n", t);
+}
 int main(int argc, char **argv)
 {
   if (argc > 1 && !strcmp(argv[1], "storm")) return run_storm();
@@ -2912,7 +3052,7 @@ int main(int argc, char **argv)
   test_late_service();
   test_full_cycle();
   test_join_time();
-  test_repeater_paired();
+  test_repeater_paired(); test_charger_yield();
   test_home_split(); test_garbled_join();
   test_torn_save();                                         /* last: it leaves a list behind */
   printf("hop_test: %d checks, %d failed\n", checks, fails);

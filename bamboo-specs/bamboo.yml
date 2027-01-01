@@ -7,6 +7,11 @@ plan:
   key: OP
   name: Openhouse-Build
 
+# Check the repository for new commits every 3 minutes (in seconds), and build when there are any.
+triggers:
+  - polling:
+      period: 180
+
 stages:
   - Build:
       jobs:

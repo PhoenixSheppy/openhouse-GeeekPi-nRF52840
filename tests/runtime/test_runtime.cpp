@@ -252,6 +252,13 @@ TEST(DeviceRole, ComesFromDeviceClassOnly) {
   // Physically a Vive wand, configured as a tracker.
   EXPECT_EQ(RoleFromConfig(R"({"device_class":"generic_tracker","render_model":"vr_controller_vive_1_5"})"),
             DeviceRole::Tracker);
+  // A Somnium VR1 is a headset whatever its class says; the mode alone isn't enough.
+  EXPECT_EQ(RoleFromConfig(R"({"device_class":"controller","model_number":"VR-1","firmware_config":{"mode":"hmd"}})"),
+            DeviceRole::Hmd);
+  EXPECT_EQ(RoleFromConfig(R"({"device_class":"generic_tracker","model_number":"VR-1","firmware_config":{"mode":"controller"}})"),
+            DeviceRole::Tracker);
+  EXPECT_EQ(RoleFromConfig(R"({"device_class":"generic_tracker","model_number":"Other","firmware_config":{"mode":"hmd"}})"),
+            DeviceRole::Tracker);
   // Vive wands (1.0 and the 2.0 Pro) are controllers; other controllers stay trackers.
   EXPECT_EQ(RoleFromConfig(R"({"device_class":"controller","model_number":"Vive. Controller MV"})"), DeviceRole::Controller);
   EXPECT_EQ(RoleFromConfig(R"({"device_class":"controller","model_number":"VIVE Controller Pro MV"})"),

@@ -165,12 +165,22 @@ bool IsMappedInput(const json& j) {
   return f.contains("mapped_input") && f.at("mapped_input").is_boolean() && f.at("mapped_input").get<bool>() &&
          !j.value("input_profile", "").empty();
 }
+
+// A Somnium VR1: its config calls it a controller, as Somnium's own SteamVR driver loads the lighthouse
+// driver and makes the headset out of that device. Its firmware runs in headset mode. The model is checked
+// too: a home-made tracker's firmware may say the same.
+bool IsWrappedHeadset(const json& j) {
+  if (!j.contains("firmware_config") || !j.at("firmware_config").is_object()) return false;
+  const auto& f = j.at("firmware_config");
+  return f.contains("mode") && f.at("mode").is_string() && Lower(f.at("mode").get<std::string>()) == "hmd" &&
+         Lower(j.value("model_number", "")) == "vr-1";
+}
 }  // namespace
 
 DeviceRole RoleFromConfig(const std::string& configJson) {
   const json j = json::parse(configJson);
   const std::string cls = Lower(j.value("device_class", ""));
-  if (cls == "hmd") return DeviceRole::Hmd;
+  if (cls == "hmd" || IsWrappedHeadset(j)) return DeviceRole::Hmd;
   // As the stock driver: "generic_tracker" makes a controller a tracker (e.g. on a hip).
   if (Lower(j.value("tracked_controller_role", "")) == "generic_tracker") return DeviceRole::Tracker;
   if (cls == "controller") {

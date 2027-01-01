@@ -78,6 +78,7 @@ class Ui {
   void Testing(const DongleState& d);
   void RepeaterMain(const DongleState& d);
   void RepeaterSelf(const DongleState& d);
+  void RepeaterPaired(const DongleState& d);
   void RepeaterSpare(const DongleState& d);
   void DongleStrip(const DongleState& d);
   void PlacementPanel(bool tooFar);

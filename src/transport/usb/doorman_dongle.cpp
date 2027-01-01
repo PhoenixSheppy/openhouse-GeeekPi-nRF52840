@@ -13,7 +13,6 @@
 #include <future>
 #include <iterator>
 #include <mutex>
-#include <set>
 #include <system_error>
 #include <utility>
 
@@ -863,7 +862,7 @@ void DoormanDongle::OnReport(double t, const uint8_t* r, int n, bool last) {
     }
   } else if (r[0] == kCmdSync && syncSeq_ >= 0 && r[1] == (syncSeq_ & 0xff)) {
     syncSeq_ = -1;
-    if (r[2] == 0 && n >= 3 + 34) OnSyncStatus(t, d);
+    if (r[2] == 0 && n >= 3 + 34) OnSyncStatus(t, d, n - 3);
   } else if (r[0] == kCmdStats && r[2] == 0 && n >= 63 && statsSeq_ >= 0 && r[1] == (statsSeq_ & 0xff)) {
     Slot& s = slots_[statsSeq_ >> 8];
     statsSeq_ = -1;
@@ -1240,7 +1239,7 @@ void DoormanDongle::SyncTiming::Observe(uint8_t value) {
 // cmd 0x44 (doorman/dongle-fw/src/link.c): [mode 0 alone / 1 leading / 2 following][rank][cycle]
 // [slot/8 us][count][error s16][corrections u32][leader lost u32][leader base u32][beacon lag][heard]
 // [listen windows u32][windows with an accepted leader beacon u32][cycle restarts u32][repeater reserve/8 us]
-void DoormanDongle::OnSyncStatus(double now, const uint8_t* d) {
+void DoormanDongle::OnSyncStatus(double now, const uint8_t* d, int n) {
   const int mode = d[0];
   int16_t err;
   std::memcpy(&err, d + 5, 2);
@@ -1303,6 +1302,18 @@ void DoormanDongle::OnSyncStatus(double now, const uint8_t* d) {
     syncReserve_ = {reserve, reserve, reserve};
     nextSyncLog_ = now + 30;
   }
+  // [39] u16: other dongles' addresses that changed in its memory and were put right; [41] u16: their beacons that
+  // passed the radio's CRC but not their own check. Neither should happen (issue 358): which one does tells why.
+  uint16_t mended = 0, refused = 0;
+  if (n >= 43) {   // (an older dongle's reply: zeros or shorter)
+    std::memcpy(&mended, d + 39, 2);
+    std::memcpy(&refused, d + 41, 2);
+  }
+  if (mended > syncMended_)
+    log_(LogLevel::Warn, who + ": another dongle's address changed in its memory and was put right (" + std::to_string(mended) + " since it started)");
+  if (refused > syncRefused_)
+    log_(LogLevel::Warn, who + ": refused a damaged beacon of another dongle that passed the radio's check (" + std::to_string(refused) + " since it started)");
+  syncMended_ = mended; syncRefused_ = refused;
   haveSync_ = true; syncMode_ = mode; syncCounts_ = counts; syncRoot_ = root;
 }
 
@@ -1355,7 +1366,7 @@ void DoormanDongle::OnFrame(int slot, double t, const uint8_t* f, int n, bool la
       return;
     }
     case 'q': {
-      s.lastLightT = t; s.streamedLight = true; s.lightRejoined = false; s.lightOnLink = true; s.darkRejoined = false;
+      s.lastLightT = t; s.streamedLight = true; s.lightOnLink = true; s.darkRejoined = false;
       if (!s.attached || n < 9 || (n - 1) % 8 || n > 57) return;
       uint8_t rep[0x39];
       std::memset(rep, 0xff, sizeof rep);
@@ -1366,7 +1377,7 @@ void DoormanDongle::OnFrame(int slot, double t, const uint8_t* f, int n, bool la
       return;
     }
     case 's': {   // LH2 stream: wired 0x28 is [0x28][len][stream]
-      s.lastLightT = t; s.streamedLight = true; s.lightRejoined = false; s.lightOnLink = true; s.darkRejoined = false;
+      s.lastLightT = t; s.streamedLight = true; s.lightOnLink = true; s.darkRejoined = false;
       if (!s.attached || n < 2) return;
       uint8_t rep[64] = {0x28, uint8_t(std::min(n - 1, 62))};
       std::memcpy(rep + 2, f + 1, rep[1]);
@@ -1667,14 +1678,12 @@ void DoormanDongle::WatchSilent(int i, double now) {
 // A device that keeps sending IMU but no light (its radio stopped passing the light frames on, or
 // came back from a rejoin without them): connected, never tracking. WatchSilent misses it since data
 // still flows. After 15 s without light while other devices see it, it's made to rejoin, at most once
-// a minute. A rejoin hasn't always been enough (live: controllers dark through two reconnects, back
-// only when the dongle restarted): still dark 30 s after one, the dongle is restarted, once per device
-// per run, since every device on it drops for a moment.
+// a minute. Whether it gets light is settled anew at each join, for every device: the dongle is never
+// restarted for this, since that made the devices that had light join again too, and some came back dark.
 // That stuck state shows from the start of a link: no light since it (re)joined. A device whose light
 // came on this link and then stopped is covered, facing away or put away, with the covered hold on or
-// off: neither a rejoin nor a restart brings light under a towel, and a restart drops every other device
-// on the dongle (users took it for the dongle crashing). It is made to rejoin only once the hold time and
-// 30 s are over (in case its radio did stall), and never restarts the dongle.
+// off: a rejoin brings no light under a towel. It is made to rejoin only once the hold time and 30 s are
+// over (in case its radio did stall).
 // Light mode commands and haptics don't hold this off (sent every few seconds to a dark device in a
 // room with both kinds of stations, they kept it off for good); a feature read does.
 void DoormanDongle::WatchLight(int i, double now) {
@@ -1687,28 +1696,14 @@ void DoormanDongle::WatchLight(int i, double now) {
   for (int k = 0; k < kSlots; ++k)
     if (k != i && slots_[k].active && now - slots_[k].lastLightT < 2) othersLit = true;
   if (!othersLit) return;
-  const double hold = sink_->CoveredHoldSeconds();   // any device's hold, not this one's: a restart drops them all
+  const double hold = sink_->CoveredHoldSeconds();   // any device's hold, not this one's
   const double wait = hold + 30;                      // the hold, and a margin
   const bool covered = s.lightOnLink || s.darkRejoined;
   if (covered && (now - s.lastLightT < wait || now - s.lightRejoinT < wait)) return;
   const std::string who = "Doorman Dongle " + serial_ + " slot " + std::to_string(i) +
                           (s.serial.empty() ? std::string() : " (" + s.serial + ")");
-  static std::mutex restartedMutex;
-  static std::set<std::string> restartedFor;   // devices the dongle was restarted for, this run
-  if (!covered && s.lightRejoined && now - s.lightRejoinT >= 30 && !s.serial.empty()) {
-    std::lock_guard lock(restartedMutex);
-    if (restartedFor.insert(s.serial).second) {
-      log_(LogLevel::Warn, who + ": still no light 30 s after the rejoin; " + SlotCounters(s.raw, nullptr) +
-                               "; restarting the dongle");
-      s.lightRejoinT = now;
-      const uint8_t none = 0;
-      Send(kCmdReset, &none, 0);
-      return;
-    }
-  }
   if (now - s.lightRejoinT < 60) return;
   s.lightRejoinT = now;
-  s.lightRejoined = !covered;
   s.darkRejoined = covered;
   ++s.lightRejoins;
   log_(LogLevel::Warn, who + (covered ? ": no light for " + std::to_string(int(now - s.lastLightT)) + " s since it had some"

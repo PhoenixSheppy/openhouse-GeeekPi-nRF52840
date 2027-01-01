@@ -286,7 +286,6 @@ class DoormanDongle {
     int silentStage = 0; std::array<uint32_t, 15> silentRaw{};
     double lastLightT = 0, lightRejoinT = -1e9; bool streamedLight = false; int lightRejoins = 0;
     double mcuBusyT = -1e9;   // last feature read sent: its main MCU busy answering
-    bool lightRejoined = false;   // made to rejoin for no light, and none since
     bool lightOnLink = false;     // light since this link (re)started: dark after it is a cover, not a stuck radio
     bool darkRejoined = false;    // made to rejoin after going dark that way, and no light since
     int silentRejoins = 0, garbledRejoins = 0;
@@ -442,10 +441,11 @@ class DoormanDongle {
   bool repInWindow_ = false;
   // In step with other dongles (cmd 0x44, firmware 0x0035+): read once a second, changes logged, so a report shows
   // whether loss on every slot at once lines up with the dongles losing step.
-  void OnSyncStatus(double now, const uint8_t* d);
+  void OnSyncStatus(double now, const uint8_t* d, int n);
   int syncSeq_ = -1, syncMode_ = -1;
   double nextSync_ = 0, nextSyncLog_ = 0;
   struct SyncCounts { uint32_t windows = 0, heard = 0, lost = 0, behind = 0; };
+  uint16_t syncMended_ = 0, syncRefused_ = 0;   // faults with other dongles' addresses it has told about
   SyncCounts syncCounts_, syncLogBase_;   // latest reply and the baseline for the 30 s line
   struct SyncTiming {
     uint8_t latest = 0, low = 0, high = 0;   // in 8 us units
